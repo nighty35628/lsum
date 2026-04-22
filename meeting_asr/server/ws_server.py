@@ -39,3 +39,8 @@ class WSServer:
             pass
         finally:
             await unsub()
+
+    async def stop(self) -> None:
+        if self._server:
+            self._server.close()
+            await self._server.wait_closed()
