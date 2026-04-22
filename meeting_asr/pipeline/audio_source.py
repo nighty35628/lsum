@@ -59,5 +59,6 @@ class AudioSource:
                 while True:
                     yield await q.get()
             finally:
-                stream.stop(); stream.close()
+                stream.stop()
+                stream.close()
         return cls(_stream)
