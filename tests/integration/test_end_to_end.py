@@ -13,8 +13,11 @@ async def test_stub_end_to_end(tmp_path):
     cfg.summarizer.rolling.every_sec = 2
     cfg.summarizer.rolling.min_chars = 1
     wav = Path("tests/golden_audio/sample_3speakers.wav")
-    src = AudioSource.from_file(wav, chunk_ms=40)
-    orch = Orchestrator(cfg, src)
+    cfg.audio.source = "file"
+    cfg.audio.file.path = str(wav)
+    orch = Orchestrator(cfg)
+    # monkey-patch source builder to use faster chunk_ms for test
+    orch._build_source = lambda: AudioSource.from_file(wav, chunk_ms=40)
 
     events: list[dict] = []
     q, unsub = await orch.bus.subscribe()

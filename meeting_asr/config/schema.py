@@ -95,6 +95,7 @@ class BindConfig(BaseModel):
 
 class AuthConfig(BaseModel):
     token_file: str = ".token"
+    required: Optional[bool] = None  # None = auto (True iff non-loopback bind)
 
 
 class ServerConfig(BaseModel):
@@ -110,6 +111,7 @@ class MicConfig(BaseModel):
 
 class FileAudioConfig(BaseModel):
     path: Optional[str] = None
+    dir: str = "./audio"
 
 
 class AudioConfig(BaseModel):

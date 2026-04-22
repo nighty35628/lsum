@@ -20,9 +20,9 @@ from meeting_asr.summarizer.final import FinalSummarizer
 
 
 class Orchestrator:
-    def __init__(self, cfg: Config, source: AudioSource):
+    def __init__(self, cfg: Config):
         self.cfg = cfg
-        self.source = source
+        self.source: Optional[AudioSource] = None
         self.bus = EventBus()
         self.ring = RingBuffer(capacity_sec=120, sample_rate=16000)
         self.asr_be = make_asr(cfg)
@@ -65,12 +65,29 @@ class Orchestrator:
         self.store.write_event(ev)
         await self.bus.publish(ev)
 
+    def _build_source(self) -> AudioSource:
+        if self.cfg.audio.source == "file":
+            path = self.cfg.audio.file.path
+            if not path:
+                raise ValueError("audio.source=file but audio.file.path is not set")
+            return AudioSource.from_file(path)
+        return AudioSource.from_microphone(self.cfg.audio.mic.device,
+                                           self.cfg.audio.mic.sample_rate_in)
+
     async def start(self) -> str:
+        if self._recording_task and not self._recording_task.done():
+            raise RuntimeError("session already running")
+        self.source = self._build_source()
+        self._stop_flag = asyncio.Event()
+        self._finals = []
+        self._rolling_events = []
         sid = self.store.new_session()
         self._session_started_at = time.time()
         await self._emit({"type": "session_start", "session_id": sid, "ts": 0.0,
                           "config": {"asr": self.cfg.asr.backend, "lang": "zh",
-                                     "max_speakers": self.cfg.speaker.cluster.max_speakers}})
+                                     "max_speakers": self.cfg.speaker.cluster.max_speakers,
+                                     "audio_source": self.cfg.audio.source,
+                                     "audio_file": self.cfg.audio.file.path}})
         self._recording_task = asyncio.create_task(self._record_loop())
         return sid
 

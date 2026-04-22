@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+<title>lsum — 会议实时转写与摘要</title>
+<link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+<header class="toolbar">
+  <div class="brand">
+    <span class="brand-mark">ℓ</span>
+    <span class="brand-name">lsum</span>
+    <span class="brand-sub">meeting asr · summary</span>
+  </div>
+  <div class="status-center">
+    <span id="statusDot" class="dot dot-idle"></span>
+    <span id="statusText">空闲</span>
+  </div>
+  <div class="session-info">
+    <span id="sessionId" class="mono muted"></span>
+  </div>
+</header>
+
+<section class="controls">
+  <div class="control-row">
+    <div class="segmented" role="tablist" aria-label="音频来源">
+      <button class="seg-btn active" data-source="mic" role="tab" aria-selected="true">
+        <span class="seg-ico">🎙</span>麦克风
+      </button>
+      <button class="seg-btn" data-source="file" role="tab" aria-selected="false">
+        <span class="seg-ico">📁</span>音频文件
+      </button>
+    </div>
+
+    <div class="file-picker hidden" id="filePicker">
+      <select id="fileSelect" class="file-select">
+        <option value="">— 选择文件 —</option>
+      </select>
+      <button id="refreshFiles" class="icon-btn" title="刷新文件列表">⟳</button>
+    </div>
+
+    <div class="spacer"></div>
+
+    <button id="markBtn" class="btn btn-secondary" disabled>
+      <span class="btn-ico">⚑</span>标记
+    </button>
+    <button id="startBtn" class="btn btn-primary">
+      <span class="btn-ico">●</span>开始
+    </button>
+    <button id="stopBtn" class="btn btn-danger hidden">
+      <span class="btn-ico">■</span>停止
+    </button>
+  </div>
+</section>
+
+<main class="split">
+  <section class="pane transcript-pane">
+    <div class="pane-header">
+      <h2>实时转写</h2>
+      <div class="pane-header-actions">
+        <label class="toggle">
+          <input type="checkbox" id="showPartial" checked>
+          <span>显示临时结果</span>
+        </label>
+        <button id="clearTranscript" class="icon-btn" title="清空">⌫</button>
+      </div>
+    </div>
+    <div class="transcript" id="transcript">
+      <div class="empty-state">
+        <div class="empty-ico">◔</div>
+        <p>选择音频来源，点击"开始"。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="pane summary-pane">
+    <div class="pane-header">
+      <h2>摘要</h2>
+      <div class="summary-tabs" role="tablist">
+        <button class="tab active" data-tab="overview">概览</button>
+        <button class="tab" data-tab="decisions">决议</button>
+        <button class="tab" data-tab="actions">待办</button>
+        <button class="tab" data-tab="open">未决</button>
+        <button class="tab" data-tab="raw">原文</button>
+      </div>
+    </div>
+    <div class="summary-body" id="summaryBody">
+      <div class="empty-state">
+        <div class="empty-ico">∷</div>
+        <p>会议结束后将生成结构化摘要。录制期间每 5 分钟自动更新一次滚动摘要。</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <span id="wsState" class="footer-item">WS: 未连接</span>
+  <span id="evtCount" class="footer-item">事件: 0</span>
+  <span id="utterCount" class="footer-item">话轮: 0</span>
+  <span id="speakerCount" class="footer-item">说话人: 0</span>
+  <span class="spacer"></span>
+  <span class="footer-item mono muted" id="backends">—</span>
+</footer>
+
+<script src="/ui/app.js"></script>
+</body>
+</html>

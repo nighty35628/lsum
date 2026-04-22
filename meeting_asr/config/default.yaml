@@ -51,13 +51,14 @@ summarizer:
 
 server:
   http:
-    bind: 127.0.0.1
+    bind: 0.0.0.0
     port: 8080
   ws:
-    bind: 127.0.0.1
+    bind: 0.0.0.0
     port: 8765
   auth:
     token_file: .token
+    required: false                           # LAN demo: no token. Set true for exposed deployments.
 
 audio:
   source: mic                                # mic | file
@@ -66,6 +67,7 @@ audio:
     sample_rate_in: 48000                    # resampled to 16k internally
   file:
     path: null
+    dir: ./audio                              # directory scanned by /api/audio-files
 
 storage:
   sessions_dir: ./sessions

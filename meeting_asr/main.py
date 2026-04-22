@@ -8,21 +8,24 @@ from pathlib import Path
 import uvicorn
 
 from meeting_asr.config.schema import load_config
-from meeting_asr.pipeline.audio_source import AudioSource
 from meeting_asr.pipeline.orchestrator import Orchestrator
 from meeting_asr.server.auth import ensure_token
 from meeting_asr.server.http_api import build_app
 from meeting_asr.server.ws_server import WSServer
 
 
+def _is_loopback(bind: str) -> bool:
+    return bind in ("127.0.0.1", "localhost", "::1")
+
+
 async def _run(config_path: Path) -> None:
     cfg = load_config(config_path)
-    src = (AudioSource.from_file(cfg.audio.file.path) if cfg.audio.source == "file"
-           else AudioSource.from_microphone(cfg.audio.mic.device, cfg.audio.mic.sample_rate_in))
-    orch = Orchestrator(cfg, src)
+    orch = Orchestrator(cfg)
 
-    needs_auth = (cfg.server.ws.bind not in ("127.0.0.1", "localhost")
-                  or cfg.server.http.bind not in ("127.0.0.1", "localhost"))
+    if cfg.server.auth.required is None:
+        needs_auth = not (_is_loopback(cfg.server.ws.bind) and _is_loopback(cfg.server.http.bind))
+    else:
+        needs_auth = cfg.server.auth.required
     token = ensure_token(Path(cfg.server.auth.token_file)) if needs_auth else None
 
     ws = WSServer(orch.bus, cfg.server.ws.bind, cfg.server.ws.port, token)
@@ -50,7 +53,7 @@ async def _run(config_path: Path) -> None:
 
     app = build_app({"start": start_session, "stop": stop_session, "mark": mark,
                      "rename": rename, "health": health},
-                    Path(cfg.storage.sessions_dir), token)
+                    Path(cfg.storage.sessions_dir), token, orch=orch)
 
     config = uvicorn.Config(app, host=cfg.server.http.bind, port=cfg.server.http.port, log_level="info")
     server = uvicorn.Server(config)
