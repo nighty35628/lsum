@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import secrets
 from pathlib import Path
 from typing import Optional
 from collections.abc import Callable
@@ -15,8 +16,13 @@ def build_app(session_ctl: dict[str, Callable], store_dir: Path, token: Optional
         if token is None:
             return
         h = req.headers.get("authorization", "")
-        if not h.startswith("Bearer ") or h[7:] != token:
+        if not h.startswith("Bearer ") or not secrets.compare_digest(h[7:], token):
             raise HTTPException(401, "unauthorized")
+
+    def _session_path(sid: str) -> Path:
+        if "/" in sid or "\\" in sid or sid in ("", ".", "..") or "\x00" in sid:
+            raise HTTPException(400, "invalid session id")
+        return store_dir / sid
 
     @app.post("/sessions")
     async def start(req: Request):
@@ -47,7 +53,7 @@ def build_app(session_ctl: dict[str, Callable], store_dir: Path, token: Optional
     @app.get("/sessions/{sid}/events")
     async def events(sid: str, req: Request):
         _auth(req)
-        p = store_dir / sid / "events.jsonl"
+        p = _session_path(sid) / "events.jsonl"
         if not p.exists():
             raise HTTPException(404)
         return PlainTextResponse(p.read_text(), media_type="application/x-ndjson")
@@ -55,7 +61,7 @@ def build_app(session_ctl: dict[str, Callable], store_dir: Path, token: Optional
     @app.get("/sessions/{sid}/summary")
     async def summary(sid: str, req: Request):
         _auth(req)
-        p = store_dir / sid / "summary.json"
+        p = _session_path(sid) / "summary.json"
         if not p.exists():
             raise HTTPException(404)
         return JSONResponse(content=json.loads(p.read_text()))
