@@ -1,6 +1,11 @@
 from __future__ import annotations
+import asyncio
+import itertools
 from dataclasses import dataclass, field
 from typing import Optional
+
+from meeting_asr.interfaces.asr import ASRBackend
+from meeting_asr.pipeline.ring_buffer import RingBuffer
 
 
 def _lcp(a: list[str], b: list[str]) -> list[str]:
@@ -55,3 +60,54 @@ class HypothesisBuffer:
     def reset(self) -> None:
         self.stable = []
         self._last_hyp = None
+
+
+_utt_counter = itertools.count(1)
+
+
+class ASRScheduler:
+    def __init__(self, asr: ASRBackend, ring: RingBuffer,
+                 step_sec: float = 1.0, window_sec: float = 10.0,
+                 lang: str = "zh"):
+        self._asr = asr
+        self._ring = ring
+        self._step = step_sec
+        self._window = window_sec
+        self._lang = lang
+        self._active_utt: Optional[dict] = None   # {utt_id, ts_start, buf: HypothesisBuffer}
+
+    async def on_speech_start(self, ts: float) -> dict:
+        utt_id = f"u_{next(_utt_counter)}"
+        self._active_utt = {"utt_id": utt_id, "ts_start": ts, "buf": HypothesisBuffer()}
+        self._asr.reset()
+        return {"type": "speech_start", "utt_id": utt_id, "ts": ts}
+
+    async def step(self, ts_now: float) -> Optional[dict]:
+        if self._active_utt is None:
+            return None
+        u = self._active_utt
+        start = max(u["ts_start"], ts_now - self._window)
+        audio = self._ring.slice(start, ts_now)
+        if len(audio) < int(16000 * 0.3):    # need at least 300ms for first stab
+            return None
+        hyp = await asyncio.to_thread(self._asr.transcribe, audio, self._lang)
+        u["buf"].commit(hyp.tokens)
+        text = "".join(u["buf"].stable) + "".join(hyp.tokens[len(u["buf"].stable):])
+        return {"type": "partial", "utt_id": u["utt_id"],
+                "text": text, "stable": "".join(u["buf"].stable), "ts": ts_now}
+
+    async def on_speech_end(self, ts: float) -> Optional[dict]:
+        if self._active_utt is None:
+            return None
+        u = self._active_utt
+        audio = self._ring.slice(u["ts_start"], ts)
+        hyp = await asyncio.to_thread(self._asr.transcribe, audio, self._lang)
+        u["buf"].finalize(hyp.tokens)
+        out = {
+            "type": "final", "utt_id": u["utt_id"],
+            "text": "".join(u["buf"].stable),
+            "ts_start": u["ts_start"], "ts_end": ts,
+            "extras": hyp.extras,
+        }
+        self._active_utt = None
+        return out
