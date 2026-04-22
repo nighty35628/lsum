@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "meeting-asr"
+version = "0.1.0"
+description = "Meeting ASR + summarization pipeline for RK3588"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "soundfile>=0.12",
+    "sounddevice>=0.4.6",
+    "kaldi-native-fbank>=1.22",
+    "pydantic>=2.5",
+    "pyyaml>=6.0",
+    "websockets>=12.0",
+    "fastapi>=0.110",
+    "uvicorn>=0.27",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "ruff>=0.3"]
+# device-side deps installed separately via bootstrap script:
+#   onnxruntime, rknn-toolkit-lite2, rkllm
+
+[project.scripts]
+meeting-asr = "meeting_asr.main:main"
+
+[tool.setuptools.packages.find]
+include = ["meeting_asr*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
