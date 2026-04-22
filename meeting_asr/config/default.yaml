@@ -1,0 +1,72 @@
+asr:
+  backend: stub                              # rknn | stub
+  rknn:
+    model_path: models/sensevoice-small.rknn
+    feature_config: models/sensevoice-small.fbank.json
+    core_mask: [0, 1]
+  streaming:
+    step_sec: 1.0
+    window_sec: 10.0
+    local_agreement_n: 2
+
+vad:
+  backend: stub                              # onnx | stub
+  onnx:
+    model_path: models/fsmn-vad.onnx
+    min_silence_ms: 500
+    min_speech_ms: 250
+
+speaker:
+  backend: stub                              # onnx | stub
+  onnx:
+    model_path: models/campplus.onnx
+  subseg:
+    dur_sec: 1.5
+    step_sec: 0.75
+  cluster:
+    max_speakers: 8
+    delta_new: 0.4
+    merge_cos_sim: 0.8
+    min_members: 4
+    observation_sec: 60.0
+    recluster_every_sec: 30.0
+
+llm:
+  backend: stub                              # rkllm | stub
+  rkllm:
+    model_path: models/qwen3-0_6b.rkllm
+    max_context: 4096
+    enable_thinking: false
+
+summarizer:
+  rolling:
+    every_sec: 300
+    min_chars: 2000
+    prompt: prompts/rolling.zh.md
+    max_output_tokens: 512
+  final:
+    prompt: prompts/final.zh.md
+    max_output_tokens: 1500
+    map_chunk_chars: 2500
+
+server:
+  http:
+    bind: 127.0.0.1
+    port: 8080
+  ws:
+    bind: 127.0.0.1
+    port: 8765
+  auth:
+    token_file: .token
+
+audio:
+  source: mic                                # mic | file
+  mic:
+    device: default
+    sample_rate_in: 48000                    # resampled to 16k internally
+  file:
+    path: null
+
+storage:
+  sessions_dir: ./sessions
+  keep_wav: true
