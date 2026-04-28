@@ -1,7 +1,7 @@
 asr:
-  backend: stub                              # rknn | stub
+  backend: rknn                              # rknn | stub
   rknn:
-    model_path: models/sensevoice-small.rknn
+    model_path: models/sensevoice-rknn2/sense-voice-encoder.rknn
     feature_config: models/sensevoice-small.fbank.json
     core_mask: [0, 1]
   streaming:
@@ -10,14 +10,14 @@ asr:
     local_agreement_n: 2
 
 vad:
-  backend: stub                              # onnx | stub
+  backend: onnx                              # onnx | stub
   onnx:
-    model_path: models/fsmn-vad.onnx
-    min_silence_ms: 500
+    model_path: models/sensevoice-rknn2/fsmnvad-offline.onnx
+    min_silence_ms: 1000
     min_speech_ms: 250
 
 speaker:
-  backend: stub                              # onnx | stub
+  backend: onnx                              # onnx | stub
   onnx:
     model_path: models/campplus.onnx
   subseg:
@@ -32,9 +32,9 @@ speaker:
     recluster_every_sec: 30.0
 
 llm:
-  backend: stub                              # rkllm | stub
+  backend: rkllm                             # rkllm | stub
   rkllm:
-    model_path: models/qwen3-0_6b.rkllm
+    model_path: models/qwen3-1.7b-rkllm/Qwen3-1.7B-w8a8-rk3588.rkllm
     max_context: 4096
     enable_thinking: false
 
@@ -48,6 +48,9 @@ summarizer:
     prompt: prompts/final.zh.md
     max_output_tokens: 1500
     map_chunk_chars: 2500
+  digest:
+    prompt: prompts/digest.zh.md
+    max_output_tokens: 700
 
 server:
   http:
@@ -65,6 +68,7 @@ audio:
   mic:
     device: default
     sample_rate_in: 48000                    # resampled to 16k internally
+    gain: 8.0                                # software gain (BT/USB headsets often need 5-10x)
   file:
     path: null
     dir: ./audio                              # directory scanned by /api/audio-files

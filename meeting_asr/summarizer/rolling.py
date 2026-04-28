@@ -25,7 +25,11 @@ class RollingSummarizer:
 
     async def summarize(self, transcript: str, ts_start: float, ts_end: float,
                         speakers_in_range: list[str]) -> dict:
-        prompt = self._prompt_tpl.replace("{transcript}", transcript)
+        # Only summarize the *delta* since the last rolling — feeding the
+        # full growing transcript every 5 min overflows RKLLM's 4096-token
+        # context on meetings longer than ~25 min and silently returns "".
+        delta = transcript[self._last_char_offset:] if self._last_char_offset else transcript
+        prompt = self._prompt_tpl.replace("{transcript}", delta)
         messages = [{"role": "user", "content": prompt}]
         chunks: list[str] = []
         async for tok in self._llm.generate(messages, max_tokens=self._max_tok):

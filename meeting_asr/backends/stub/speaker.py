@@ -5,18 +5,23 @@ from meeting_asr.interfaces.speaker import SpeakerEmbedder
 
 
 class StubSpeakerEmbedder(SpeakerEmbedder):
-    """Hashes a coarse energy signature to deterministic 192-d unit vector.
-    Different energy profiles → different embeddings → clustering will separate them."""
+    """Placeholder embedder — returns a single constant unit vector for all audio.
+
+    The earlier version hashed audio energy into buckets, but that splits a
+    single speaker into many "speakers" whenever their volume varies, which is
+    useless. Until a real campplus.onnx is wired up, everything collapses to
+    one speaker; a real embedder can replace this without config changes.
+    """
     _DIM = 192
 
-    def embed(self, audio_f32_16k: np.ndarray) -> np.ndarray:
-        energy = float(np.sqrt(np.mean(audio_f32_16k * audio_f32_16k) + 1e-12))
-        bucket = int(energy * 1000) // 50
-        seed = int(hashlib.md5(str(bucket).encode()).hexdigest()[:8], 16)
-        rng = np.random.default_rng(seed)
+    def __init__(self) -> None:
+        rng = np.random.default_rng(0)
         v = rng.standard_normal(self._DIM).astype(np.float32)
         v /= np.linalg.norm(v) + 1e-12
-        return v
+        self._vec = v
+
+    def embed(self, audio_f32_16k: np.ndarray) -> np.ndarray:
+        return self._vec.copy()
 
     @property
     def dim(self) -> int:

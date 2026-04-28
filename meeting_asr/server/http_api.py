@@ -70,6 +70,18 @@ def build_app(session_ctl: dict[str, Callable], store_dir: Path,
             raise HTTPException(404)
         return JSONResponse(content=json.loads(p.read_text()))
 
+    @app.get("/sessions/{sid}/audio")
+    async def audio(sid: str, req: Request):
+        _auth(req)
+        p = _session_path(sid) / "audio.wav"
+        if not p.exists():
+            raise HTTPException(404)
+        return FileResponse(
+            p,
+            media_type="audio/wav",
+            filename=f"{sid}.wav",
+        )
+
     @app.get("/sessions")
     async def list_sessions(req: Request):
         _auth(req)

@@ -17,6 +17,7 @@ from meeting_asr.pipeline.diarizer import OnlineDiarizer
 from meeting_asr.storage.session_store import SessionStore
 from meeting_asr.summarizer.rolling import RollingSummarizer
 from meeting_asr.summarizer.final import FinalSummarizer
+from meeting_asr.summarizer.digest import MeetingDigest
 
 
 class Orchestrator:
@@ -25,10 +26,12 @@ class Orchestrator:
         self.source: Optional[AudioSource] = None
         self.bus = EventBus()
         self.ring = RingBuffer(capacity_sec=120, sample_rate=16000)
+        # RKLLM 1.7B needs a large contiguous NPU allocation. Loading it before
+        # RKNN ASR avoids fragmentation that can make rkllm_init fail.
+        self.llm_be = make_llm(cfg)
         self.asr_be = make_asr(cfg)
         self.vad_be = make_vad(cfg)
         self.spk_be = make_speaker(cfg)
-        self.llm_be = make_llm(cfg)
         self.asr = ASRScheduler(self.asr_be, self.ring,
                                 step_sec=cfg.asr.streaming.step_sec,
                                 window_sec=cfg.asr.streaming.window_sec)
@@ -55,6 +58,10 @@ class Orchestrator:
             cfg.summarizer.final.max_output_tokens,
             cfg.summarizer.final.map_chunk_chars,
         )
+        self.digest = MeetingDigest(
+            self.llm_be, Path(cfg.summarizer.digest.prompt),
+            cfg.summarizer.digest.max_output_tokens,
+        )
         self._session_started_at: Optional[float] = None
         self._recording_task: Optional[asyncio.Task] = None
         self._finals: list[dict] = []
@@ -72,7 +79,8 @@ class Orchestrator:
                 raise ValueError("audio.source=file but audio.file.path is not set")
             return AudioSource.from_file(path)
         return AudioSource.from_microphone(self.cfg.audio.mic.device,
-                                           self.cfg.audio.mic.sample_rate_in)
+                                           self.cfg.audio.mic.sample_rate_in,
+                                           gain=self.cfg.audio.mic.gain)
 
     async def start(self) -> str:
         if self._recording_task and not self._recording_task.done():
@@ -81,6 +89,14 @@ class Orchestrator:
         self._stop_flag = asyncio.Event()
         self._finals = []
         self._rolling_events = []
+        # Stale per-session state would otherwise carry over when the same
+        # process hosts a second session: VAD's cumulative frame counter would
+        # emit speech_start timestamps ahead of the fresh record-loop clock,
+        # making step()'s ring.slice() return empty and silently killing
+        # realtime partials. Reset everything that tracks time or audio state.
+        self.ring.reset()
+        self.vad_be.reset()
+        self.asr_be.reset()
         sid = self.store.new_session()
         self._session_started_at = time.time()
         await self._emit({"type": "session_start", "session_id": sid, "ts": 0.0,
@@ -92,6 +108,8 @@ class Orchestrator:
         return sid
 
     async def _record_loop(self) -> None:
+        import logging
+        log = logging.getLogger(__name__)
         t0 = time.time()
         obs_ended = self.cfg.speaker.cluster.observation_sec <= 0
         last_step = 0.0
@@ -99,55 +117,85 @@ class Orchestrator:
             async for chunk in self.source:
                 if self._stop_flag.is_set():
                     break
-                self.ring.append(chunk)
-                self.store.write_audio(chunk)
-                ts = time.time() - t0
+                try:
+                    self.ring.append(chunk)
+                    self.store.write_audio(chunk)
+                    ts = time.time() - t0
 
-                vad_events = self.vad_be.process_chunk(chunk)
-                for ev in vad_events:
-                    if ev.type == "speech_start":
-                        out = await self.asr.on_speech_start(ev.ts)
-                        out["speaker"] = "prov_?"
-                        await self._emit(out)
-                    else:
-                        out = await self.asr.on_speech_end(ev.ts)
-                        if out is None:
-                            continue
-                        obs = await self.spk_worker.embed_utterance(out["utt_id"],
-                                                                    out["ts_start"], out["ts_end"])
-                        if obs:
-                            avg = np.mean(np.stack([o.embedding for o in obs]), axis=0)
-                            spk_id = self.diar.assign(out["utt_id"], avg, ev.ts)
-                        else:
-                            spk_id = "unknown"
-                        out["speaker"] = spk_id
-                        self._finals.append(out)
-                        await self._emit(out)
+                    vad_events = self.vad_be.process_chunk(chunk)
+                    for ev in vad_events:
+                        try:
+                            if ev.type == "speech_start":
+                                out = await self.asr.on_speech_start(ev.ts)
+                                out["speaker"] = "prov_?"
+                                await self._emit(out)
+                            else:
+                                out = await self.asr.on_speech_end(ev.ts)
+                                if out is None:
+                                    continue
+                                try:
+                                    obs = await self.spk_worker.embed_utterance(out["utt_id"],
+                                                                                out["ts_start"], out["ts_end"])
+                                    if obs:
+                                        avg = np.mean(np.stack([o.embedding for o in obs]), axis=0)
+                                        spk_id = self.diar.assign(out["utt_id"], avg, ev.ts)
+                                    else:
+                                        spk_id = "unknown"
+                                except Exception as e:
+                                    log.exception("speaker/diar failed for %s", out["utt_id"])
+                                    spk_id = "unknown"
+                                    await self._emit({"type": "error", "code": "DIAR", "msg": str(e)})
+                                out["speaker"] = spk_id
+                                self._finals.append(out)
+                                await self._emit(out)
+                        except Exception as e:
+                            log.exception("vad-event handling failed")
+                            await self._emit({"type": "error", "code": "VAD_EVENT", "msg": str(e)})
 
-                if self.asr._active_utt is not None and ts - last_step >= self.cfg.asr.streaming.step_sec:
-                    last_step = ts
-                    partial = await self.asr.step(ts)
-                    if partial:
-                        u = self.asr._active_utt
-                        partial["speaker"] = self.diar.utt_to_id.get(u["utt_id"], "prov_?")
-                        await self._emit(partial)
+                    if self.asr._active_utt is not None and ts - last_step >= self.cfg.asr.streaming.step_sec:
+                        last_step = ts
+                        try:
+                            partial = await self.asr.step(ts)
+                            if partial:
+                                u = self.asr._active_utt
+                                partial["speaker"] = self.diar.utt_to_id.get(u["utt_id"], "prov_?")
+                                await self._emit(partial)
+                        except Exception as e:
+                            log.exception("asr partial step failed")
+                            await self._emit({"type": "error", "code": "ASR_STEP", "msg": str(e)})
 
-                if not obs_ended and ts >= self.cfg.speaker.cluster.observation_sec:
-                    obs_ended = True
-                    for r in self.diar.end_observation(ts):
-                        await self._emit(r)
+                    if not obs_ended and ts >= self.cfg.speaker.cluster.observation_sec:
+                        obs_ended = True
+                        try:
+                            for r in self.diar.end_observation(ts):
+                                await self._emit(r)
+                        except Exception as e:
+                            log.exception("end_observation failed")
+                            await self._emit({"type": "error", "code": "DIAR_END_OBS", "msg": str(e)})
 
-                for r in self.diar.maybe_recluster(ts):
-                    await self._emit(r)
+                    try:
+                        for r in self.diar.maybe_recluster(ts):
+                            await self._emit(r)
+                    except Exception as e:
+                        log.exception("recluster failed")
+                        await self._emit({"type": "error", "code": "DIAR_RECLUSTER", "msg": str(e)})
 
-                transcript = self._transcript_str()
-                if self.rolling.should_trigger(ts, len(transcript)):
-                    ts_start_range = self._rolling_events[-1]["range"][1] if self._rolling_events else 0.0
-                    speakers = sorted({f["speaker"] for f in self._finals if f["ts_start"] >= ts_start_range})
-                    summary_ev = await self.rolling.summarize(transcript, ts_start_range, ts, list(speakers))
-                    self._rolling_events.append(summary_ev)
-                    await self._emit(summary_ev)
+                    transcript = self._transcript_str()
+                    if self.rolling.should_trigger(ts, len(transcript)):
+                        try:
+                            ts_start_range = self._rolling_events[-1]["range"][1] if self._rolling_events else 0.0
+                            speakers = sorted({f["speaker"] for f in self._finals if f["ts_start"] >= ts_start_range})
+                            summary_ev = await self.rolling.summarize(transcript, ts_start_range, ts, list(speakers))
+                            self._rolling_events.append(summary_ev)
+                            await self._emit(summary_ev)
+                        except Exception as e:
+                            log.exception("rolling summary failed")
+                            await self._emit({"type": "error", "code": "ROLLING", "msg": str(e)})
+                except Exception as e:
+                    log.exception("record-loop iteration failed; continuing")
+                    await self._emit({"type": "error", "code": "RECORD_ITER", "msg": str(e)})
         except Exception as e:
+            log.exception("record loop exited")
             await self._emit({"type": "error", "code": "RECORD_LOOP", "msg": str(e)})
 
     def _transcript_str(self) -> str:
@@ -167,6 +215,16 @@ class Orchestrator:
             "participants": self._participants(),
         }
         summary = await self.final.summarize(transcript, rolling_texts, meta)
+        # Executive-style 全场总结，独立于结构化摘要 — 给一屏直接读完的视图。
+        # 输入用 final 已经压缩过的 raw_markdown + rolling 摘要，避免再喂全量
+        # transcript 撑爆 RKLLM 上下文。
+        try:
+            digest = await self.digest.run(summary.get("raw_markdown", ""), rolling_texts)
+            summary.update(digest)
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).exception("digest failed")
+            await self._emit({"type": "error", "code": "DIGEST", "msg": str(e)})
         await self._emit(summary)
         artifacts = self.store.finalize(summary=summary)
         end_ev = {"type": "session_end", "session_id": self.store.session_id,

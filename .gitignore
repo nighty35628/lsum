@@ -17,3 +17,16 @@ venv/
 .vscode/
 .idea/
 .DS_Store
+
+# Tooling artifacts
+.claude/
+
+# Stray test audio that doesn't belong in repo
+audio/
+
+# Bench: scripts + reports tracked, model weights / wavs / logs not
+bench/models/
+bench/audio/
+bench/.venv/
+bench/__pycache__/
+bench/*.log

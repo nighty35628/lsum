@@ -117,6 +117,9 @@ class OnlineDiarizer:
         X = np.stack([e for _, e, _ in self._all_embs])
         Xn = X / (np.linalg.norm(X, axis=1, keepdims=True) + 1e-12)
         D = 1.0 - Xn @ Xn.T
+        # Identical unit vectors can produce tiny negative values via FP error;
+        # scipy's linkage rejects negative distances outright.
+        np.maximum(D, 0.0, out=D)
         np.fill_diagonal(D, 0.0)
         Z = linkage(squareform(D, checks=False), method="average")
         labels = fcluster(Z, t=self._delta, criterion="distance")
@@ -170,3 +173,20 @@ class OnlineDiarizer:
     @property
     def utt_to_id(self) -> dict[str, str]:
         return dict(self._utt_to_id)
+
+    def rename(self, fr: str, to: str) -> list[str]:
+        """User-driven speaker rename. Returns the list of utt_ids that were
+        previously labeled `fr` (so the caller can broadcast a precise remap
+        event). Both the centroid id and every utt's stored mapping are
+        rewritten so subsequent assignments to the same cluster pick up the
+        new name automatically.
+        """
+        if not fr or not to or fr == to:
+            return []
+        affected = [u for u, sid in self._utt_to_id.items() if sid == fr]
+        for u in affected:
+            self._utt_to_id[u] = to
+        for c in self._centroids:
+            if c.id == fr:
+                c.id = to
+        return affected

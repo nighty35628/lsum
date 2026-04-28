@@ -83,9 +83,15 @@ class FinalSummarizerConfig(BaseModel):
     map_chunk_chars: int = 2500
 
 
+class DigestConfig(BaseModel):
+    prompt: str = "prompts/digest.zh.md"
+    max_output_tokens: int = 700
+
+
 class SummarizerConfig(BaseModel):
     rolling: RollingSummarizerConfig = Field(default_factory=RollingSummarizerConfig)
     final: FinalSummarizerConfig = Field(default_factory=FinalSummarizerConfig)
+    digest: DigestConfig = Field(default_factory=DigestConfig)
 
 
 class BindConfig(BaseModel):
@@ -107,6 +113,7 @@ class ServerConfig(BaseModel):
 class MicConfig(BaseModel):
     device: str = "default"
     sample_rate_in: int = 48000
+    gain: float = 1.0
 
 
 class FileAudioConfig(BaseModel):

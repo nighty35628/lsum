@@ -13,6 +13,11 @@ class RingBuffer:
         self._write = 0  # absolute sample index of next write
         self._lock = threading.Lock()
 
+    def reset(self) -> None:
+        with self._lock:
+            self._buf.fill(0.0)
+            self._write = 0
+
     def append(self, audio: np.ndarray) -> None:
         with self._lock:
             n = len(audio)

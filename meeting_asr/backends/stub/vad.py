@@ -5,9 +5,9 @@ from meeting_asr.interfaces.vad import VADBackend, VADEvent
 
 
 class StubVAD(VADBackend):
-    """RMS-based VAD. Real FSMN-VAD lives in Phase 2."""
+    """RMS-based VAD fallback used when the model VAD is unavailable or unstable."""
 
-    def __init__(self, frame_ms: int = 20, threshold: float = 0.01,
+    def __init__(self, frame_ms: int = 20, threshold: float = 0.0025,
                  min_silence_ms: int = 500, min_speech_ms: int = 250):
         self._frame_size = int(16000 * frame_ms / 1000)
         self._threshold = threshold
